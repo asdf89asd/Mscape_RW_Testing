@@ -1,0 +1,102 @@
+Thor 磁盘读写测试上位机 1.7.2
+
+支持环境：
+- 系统：Ubuntu 22.04 LTS（Jammy）及以上至 Ubuntu 24.04 LTS（Noble）及更新版本（ARM64 / x86_64 通用，兼容 Jetson Thor / Orin 与 RK3588 等仅板载 eMMC 无 GUI 板卡）。
+- Python：要求 Python 3.8 / 3.10 及以上（无第三方 Python 依赖，兼容 PYTHONSAFEPATH=1）。
+
+安装：
+- 有网络桌面环境（自动安装 python3-tk / fio 等推荐依赖）：
+  sudo apt install ./thor-disk-bench_1.7.2_all.deb
+- 离线 / 无 GUI 纯 SSH 板卡（零外部依赖直接安装）：
+  sudo dpkg -i ./thor-disk-bench_1.7.2_all.deb
+
+启动与权限说明（全程保持 root 权限）：
+- 桌面 GUI 模式：应用菜单点击「Thor 磁盘测试」，或终端运行 `thor-disk-bench`。启动时会自动弹出管理员 / root 密码登录窗口（通过 Polkit `pkexec` 或 `sudo` 提权），登录成功后整个会话将**始终保持 root 用户权限**运行，不再在挂载、卸载、格式化、创建测试目录或读取硬件底层信息时报错权限不足。
+- 无 GUI 命令行五项测试模式（SSH 直连或无桌面系统自动切换，启动时如非 root 会自动调用 `sudo` 提权并全程保持 root 权限）：
+  1) 查看核心参数作用与标准测试权威解读：`thor-disk-bench --explain`
+  2) 查看可测存储与 eMMC HS400 / 寿命健康度：`thor-disk-bench-cli --list`（或 `thor-disk-bench --list`）
+  3) 一键执行 eMMC / NVMe 五项综合评估（支持 `--media-tier auto|nvme|emmc|usb`）：`thor-disk-bench-cli --media-tier auto --size-mib 512 --runtime 8`
+  4) 独立脚本免安装直接运行：`sudo python3 emmc_nvme_5stage_bench.py --size-mib 512 --runtime 8`
+卸载：sudo apt remove thor-disk-bench
+
+v1.7.2 全程 Root 权限保持升级：
+- 新增 Polkit 策略 (`com.thor.diskbench.policy`) 与统一 Root 启动器 (`launch_root.sh`)：安装后无论从桌面图标还是命令行启动，输入一次管理员/root 密码登录后，整个 GUI / CLI 进程始终以 `root (uid=0)` 身份运行，彻底解决普通用户运行报权限不足的问题。
+- 内置启动兜底弹窗提权与原生 `mount/umount` 回退：不依赖 `udisksctl` 也可在纯 root 环境下直接完成分区挂载、卸载、格式化与安全测速，同时自动将生成的报告所有权归还原始桌面用户。
+
+v1.7.0 板载 eMMC / 系统盘安全测速与无头五项评估升级：
+1. 新增「NVMe / eMMC 五项综合评估 (five_stage)」权威方案（GUI 下拉框与 CLI 默认方案）：
+   - 1. 顺序写 (1M O_DIRECT + end_fsync)：监测带宽稳定性 CV% 与 `/proc/diskstats` 磁盘 `util%`（接近 100% 表示盘被充分压测）；
+   - 2. 顺序读 (1M O_DIRECT) + CRC32 落盘数据完整性校验：输出读写带宽比与零损坏校验；
+   - 3. 随机 4K 写：评估小文件写入 IOPS，监测 P50 / P99 / Max 尾延迟是否异常飙高；
+   - 4. 随机 4K 读：评估随机读 IOPS 与微秒~毫秒级 P50 读延迟；
+   - 5. 混合随机读写 (7:3，70% 读 / 30% 写)：分别输出读 IOPS / 写 IOPS、读/写带宽及延迟，并在终端与 HTML 报告自动生成五项验收诊断表。
+2. 仅板载 eMMC（系统盘合一）安全文件测速支持：
+   - 永久锁死系统盘的卸载、分区、格式化破坏性操作；
+   - GUI 面板 02 新增「允许 eMMC / 系统盘安全文件测速」复选框（CLI 自动启用），通过 `/proc/mounts` 自动避开只读绑定挂载点（如 `/var/log.hdd`），落在同分区用户安全缓存目录，并强制启用双重空间安全阀（预留 ≥ 2 GiB 且测试文件 ≤ 可用空间 50%）；
+   - 自动过滤 `mmcblk*boot0/1`、`mmcblk*rpmb`、`ram*` 伪盘，自动读取 eMMC 厂商颗粒型号、磨损寿命（`life_time`）、寿命预警（`pre_eol_info`）及 `HS400 ES / HS200` 总线速率。
+3. 双 I/O 引擎与离线无 GUI 板卡兼容：
+   - 优先调用系统 `fio`；当板卡离线且未安装 `fio` 时，自动切换至内置 Linux 原生页对齐 `mmap + O_DIRECT + 16槽预哈希环形缓冲` 引擎，真实绕过系统 Page Cache 并把磁盘 `util%` 压满。
+
+v1.6.0 权威存储测试方法升级：
+1. 六大权威测试方案（面板 02 顶部一键切换 +「口径…」自定义弹窗）：
+   - 标准顺序校验 (SEQ1M Q1T1，默认)：psync 单流顺序写落盘 → 独立顺序读 → CRC32C 全文件校验，100% 兼容历史基线。
+   - CrystalDiskMark 综合基准：自动串联 SEQ1M Q8T1（异步峰值顺序）+ SEQ1M Q1T1 (+CRC32C) + RND4K Q32T1（高队列随机 IOPS）+ RND4K Q1T1（单队列随机延迟）。
+   - 峰值顺序带宽 (SEQ1M Q8T1)：自动探测 io_uring → libaio → psync 异步高队列引擎，充分释放 NVMe / USB 3.2 UASP 带宽并保留 CRC32C 校验。
+   - 4K 随机与混合负载 (SNIA)：限时测试 RND4K Q32T1 写/读、RND4K Q1T1 低延迟读与 RND4K 70/30 Q16T1 混合随机读写。
+   - 持续稳态压测 (缓外/掉速)：SEQ1M Q4T1 持续读写 + 波动系数 CV% 与前后半程掉速比诊断，快速识别 SLC 缓存耗尽与热降频。
+   - 自定义测试口径：自由设定访问模式（顺序/随机/70-30 混合）、块大小（4K–4M）、队列深度（QD1–QD64）、并发任务（1–8）、I/O 引擎、随机限时与校验开关（强制 O_DIRECT 与 end_fsync）。
+2. 权威指标与硬件上下文增强：
+   - 同步呈现二进制 MiB/s（1024²）与厂商规格书常用的十进制 MB/s（1000²）对照；看板实时显示写稳态 CV%、P99/最大延迟与 4K 随机 IOPS。
+   - 自动读取 sysfs 介质类型（SSD/HDD）、活跃 I/O 调度器（none/mq-deadline 等）、逻辑/物理块大小及温度（支持时），写入 JSON 与 HTML 报告。
+
+v1.5.1 兼容性加固：
+- deb 依赖升级为 `polkitd | policykit-1`、`sudo`、`exfatprogs | exfat-utils` 并增加 `Recommends: fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei`，无缝兼容 Ubuntu 22.04 与 Ubuntu 24.04+。
+- 修复格式化提权漏读 `SUDO_UID` 的问题；自动适配 `exfatprogs (-L)` / `exfat-utils (-n)` 及 `partprobe` / `partx` 回退。
+- 兼容不同 `util-linux` 版本 `lsblk` 的 `MOUNTPOINTS` / `MOUNTPOINT` 列名及 `size`/`ro` 类型差异；兼容 `fio 3.28`（Ubuntu 22.04）与 `fio 3.36`（Ubuntu 24.04）输出。
+- 全链路显式 UTF-8 编码，兼容非 UTF-8 locale；增加 `xdg-open` 报告打开回退及 720p/768p/HiDPI 自适应窗口尺寸。
+
+v1.5.0 界面与显示升级：
+1. 标准上位机分栏布局：
+   - 顶部状态指挥栏：显示软件标题、版本、字体快捷调节、权限状态和全局彩色状态灯（就绪/执行中/测试通过/测试失败/已停止）。
+   - 01 目标磁盘与设备参数区（左右分栏）：左侧列表展示盘/分区路径、容量、格式、挂载点、接口协商速率及状态；右侧实时显示选中设备的接口速率、格式/容量、可用空间、型号、序列号及挂载路径。
+   - 02 测试配置与基本参数区：支持单轮文件大小、单位、轮数输入与一键预设（64M / 1G / 10G / 50G、1/3/10 轮）；结构化展示测试基本参数（I/O 模式、块大小 1 MiB、QD1 单任务、psync / O_DIRECT、end_fsync / 随机缓冲、CRC32C 校验），并动态计算预计总读写量与最低可用空间门槛。
+   - 03 核心进度与重要参数看板：进度条 + 三大核心 KPI 卡片（顺序写入、顺序读取、完整性校验及对应 IOPS/均延/校验速率）+ 六项重要遥测参数条（写峰/低、读峰/低、多轮写/读均速、P99 尾延迟、最大延迟、累计读写量）。
+   - 底部多视图分析区：每轮结果（含均延、P99、最大延迟及校验状态）、实时速率曲线（内置零依赖实时/历史吞吐量波形图）、吞吐量采样、彩色控制台运行日志、错误与处理建议。
+2. 字体格式与显示调节：
+   - 顶部快捷栏提供 `A-` / 当前比例（点击恢复 100%）/ `A+` 及 `格式设置` 弹窗，并支持快捷键 `Ctrl++` / `Ctrl+-` / `Ctrl+0`。
+   - 支持分别选择界面正文字体（自动优先中文字体）和数值/日志等宽字体、全局缩放（80%–140%）、重要指标字号强调（标准 / +2pt / +4pt）及表格行距密度（紧凑 / 标准 / 宽松）。
+   - 设置自动持久化到 `~/.local/share/thor-disk-bench/ui-settings.json`。
+
+操作闭环：
+1. 刷新，查看盘/分区路径、容量、文件系统、挂载点、型号、序列号、接口协商速率。
+2. 选择数据分区；未挂载时点击挂载。系统盘及同盘其他分区禁止测试/格式化。
+3. 可选格式化：先卸载 → 格式化 → 输入 ext4/exfat → 输入 ERASE 和准确设备路径 → 管理员认证。
+   格式化永久清除所选分区或整盘！
+   ext4 根目录所有者设置为授权桌面用户；既有 ext4 分区如无写权限会按需申请管理员创建专用测试目录。
+4. 选择大小（默认 10 GiB）与轮数，确认预计数据量与空间门槛，点击开始测试。每轮使用同一临时文件，空间占用约为单轮大小。
+5. 顺序写入落盘 → 独立顺序读取测速 → CRC32C 全文件校验。
+6. 实时界面展示区间速率、波形曲线与每轮明细；JSON 保存完整 fio 输出、IOPS、均值/P99/最大延迟、设备信息和清理结果；支持导出 HTML 报告展示并打印 PDF。
+7. 测试结束删除本次临时文件，自动保存至 `~/.local/share/thor-disk-bench/reports/`。
+停止只停止测试。格式化开始后必须等待完成。关闭窗口前必须等待工作结束。
+崩溃/断电可能残留挂载目录下 `.thor-bench-*` 文件夹，确认无测试运行后可手工清理。
+
+测量口径：
+1 MiB 块、单线程、QD1、psync、O_DIRECT。不是设备理论最大带宽或厂商峰值测试。
+不支持直接 I/O 的文件系统会明确失败，不偷偷回退到缓存测试。
+写入生成校验数据，写速含数据生成相关开销；读取测速不做校验，随后单独校验。
+CRC32C 检测本次测试数据损坏，不等同于断电可靠性验证或全盘坏块检测。
+大小单位采用 GiB（1024^3）与 MiB（1024^2），不是十进制 GB。
+建议保持相同文件系统、挂载选项、大小、温度与负载比较结果；小文件可能只测到盘内缓存。
+
+格式选择：
+只在 Linux/Thor 上使用建议 ext4。需要和 Windows 等系统交换数据时考虑 exFAT。
+二者不存在“哪个格式绝对更准确”：测试结果包含实际文件系统的影响，应使用最终部署的格式。
+参考：https://docs.kernel.org/admin-guide/ext4.html
+参考：https://www.kernel.org/doc/html/latest/filesystems/exfat.html
+fio 参数：https://fio.readthedocs.io/en/master/fio_doc.html
+
+源码与测试：
+主程序：app.py；双引擎与 eMMC/diskstats 核心：storage_engine.py；无头五项压测脚本：emmc_nvme_5stage_bench.py；UI 模块：ui_support.py；HTML 报告模块：reporting.py
+单元测试：python -m unittest -v test_app.py
+动态界面测试：python validate_live_ui.py
+重新打包：python build_deb.py；产物位于 dist/thor-disk-bench_1.7.2_all.deb；权威参数说明详见 参数与标准测试指南.md。

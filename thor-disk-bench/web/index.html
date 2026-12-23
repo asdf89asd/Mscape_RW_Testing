@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>读写测试上位机 — Thor Disk Bench</title>
+  <link rel="icon" href="/mscape_logo.png" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("mscape_theme");
+        document.documentElement.dataset.theme = saved === "dark" ? "dark" : "light";
+      } catch (_e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 顶部精密主控栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-logo" src="/mscape_logo.png" alt="MSCAPE" />
+      <span class="brand-divider"></span>
+      <div class="brand-text">
+        <span class="brand-title">读写测试上位机</span>
+        <span class="brand-sub">Thor Disk Bench · eMMC / NVMe / USB 压测控制台</span>
+      </div>
+      <span class="status-dot" id="healthDot" title="后台服务在线"></span>
+      <span class="pill pill-info" id="verBadge">v1.8.4</span>
+      <span class="pill pill-muted" id="rootBadge">检查权限...</span>
+      <span class="pill pill-muted" id="engineBadge">检测引擎...</span>
+      <span class="pill pill-muted" id="boardBadge">-</span>
+    </div>
+
+    <div class="topbar-actions">
+      <a class="btn" id="btnExportJson" href="/api/export/json" download>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <span>导出 JSON</span>
+      </a>
+      <a class="btn btn-accent" id="btnExportHtml" href="/api/export/html" download>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <span>导出报告</span>
+      </a>
+      <button type="button" class="theme-icon-btn" id="btnThemeToggle" onclick="toggleTheme()" title="当前：浅色模式（点击切换暗色）" aria-label="切换浅色或暗色主题" aria-pressed="false">
+        <svg class="theme-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <g class="icon-sun">
+            <circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.32" />
+            <circle cx="12" cy="12" r="4.4" fill="currentColor" />
+            <g stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <line x1="12" y1="1.8" x2="12" y2="4.1" />
+              <line x1="12" y1="19.9" x2="12" y2="22.2" />
+              <line x1="4.79" y1="4.79" x2="6.41" y2="6.41" />
+              <line x1="17.59" y1="17.59" x2="19.21" y2="19.21" />
+              <line x1="1.8" y1="12" x2="4.1" y2="12" />
+              <line x1="19.9" y1="12" x2="22.2" y2="12" />
+              <line x1="4.79" y1="19.21" x2="6.41" y2="17.59" />
+              <line x1="17.59" y1="6.41" x2="19.21" y2="4.79" />
+            </g>
+          </g>
+          <path class="icon-moon" d="M20.35 14.35A8.5 8.5 0 0 1 9.65 3.65a8.5 8.5 0 1 0 10.7 10.7z" fill="currentColor" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 主工作区：左侧可调宽设备与压测控制栏 + 右侧实时遥测、波形与分析面板 -->
+  <div class="workspace">
+    <aside class="control-pane" id="controlPane">
+      <!-- 1. 目标存储设备区 -->
+      <section class="panel-card">
+        <div class="panel-hdr">
+          <div class="panel-hdr-title">
+            <span class="step-badge">01</span>
+            <span class="panel-title">设备选择</span>
+            <span class="dev-count-text mono" id="devCountBadge">0 个</span>
+          </div>
+          <div class="panel-hdr-tools">
+            <label class="chk-label" style="font-size:11px;color:var(--muted);" title="默认隐藏未挂载的系统引导/恢复分区（如 nvme0n1p2~p11）">
+              <input type="checkbox" id="showHiddenSysChk" onchange="renderDeviceList()" /> 含隐藏分区
+            </label>
+            <button type="button" class="icon-btn" id="btnRefreshDevices" onclick="refreshDevices()" title="刷新设备列表（已开启热插拔自动检测）" aria-label="刷新设备列表">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="device-list" id="deviceList">
+          <div class="muted" style="padding:14px;text-align:center;">正在扫描板端块设备...</div>
+        </div>
+
+        <div class="selected-dev-detail" id="selectedDevDetail">
+          请选择上方一个可写分区开始读写性能与完整性测试。
+        </div>
+
+        <div class="dev-actions">
+          <button type="button" class="btn btn-sm" id="btnMount" onclick="mountSelected()">挂载</button>
+          <button type="button" class="btn btn-sm" id="btnUnmount" onclick="unmountSelected()">卸载</button>
+          <button type="button" class="btn btn-sm btn-warn" id="btnFormat" onclick="openFormatModal()">格式化</button>
+        </div>
+      </section>
+
+      <!-- 2. 测试选项 -->
+      <section class="panel-card">
+        <div class="panel-hdr">
+          <div>
+            <span class="step-badge">02</span>
+            <span class="panel-title">测试选项</span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label for="profileSelect">测试模式</label>
+          <select id="profileSelect" onchange="onProfileChange()"></select>
+          <div class="field-hint" id="profileDesc">-</div>
+        </div>
+
+        <div class="form-row">
+          <label for="tierSelect">介质类型</label>
+          <select id="tierSelect" onchange="onTierChange()"></select>
+          <div class="field-hint" id="tierDesc">-</div>
+        </div>
+
+        <div class="form-row">
+          <label>测试文件大小 (MiB · 整 MiB)</label>
+          <div class="size-chips">
+            <button type="button" class="chip" onclick="setSizeMib(256)">256M</button>
+            <button type="button" class="chip active" onclick="setSizeMib(512)">512M</button>
+            <button type="button" class="chip" onclick="setSizeMib(1024)">1G</button>
+            <button type="button" class="chip" onclick="setSizeMib(2048)">2G</button>
+            <button type="button" class="chip" onclick="setSizeMib(4096)">4G</button>
+            <button type="button" class="chip" onclick="setSizeMib(8192)">8G</button>
+          </div>
+          <div class="inline-2">
+            <input type="number" id="sizeMibInput" min="1" max="524288" step="64" value="512" />
+            <span class="muted mono" id="sizeGiBHint">= 0.50 GiB</span>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label for="roundsInput">测试轮数</label>
+            <input type="number" id="roundsInput" min="1" max="1000" value="1" />
+          </div>
+          <div class="form-row">
+            <label for="runtimeInput">4K 随机时长 (秒)</label>
+            <input type="number" id="runtimeInput" min="5" max="300" value="10" />
+          </div>
+        </div>
+
+        <!-- 自定义参数面板（仅选中 custom 模式时展开） -->
+        <div class="custom-box" id="customOptsBox" style="display:none;">
+          <div class="custom-title">自定义参数</div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="custBs">块大小 BS</label>
+              <select id="custBs">
+                <option value="4K">4K</option>
+                <option value="16K">16K</option>
+                <option value="64K">64K</option>
+                <option value="256K">256K</option>
+                <option value="1M" selected>1M</option>
+                <option value="4M">4M</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="custQd">队列深度 QD</label>
+              <select id="custQd">
+                <option value="1" selected>1</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+                <option value="16">16</option>
+                <option value="32">32</option>
+                <option value="64">64</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="custJobs">并发任务 NumJobs</label>
+              <select id="custJobs">
+                <option value="1" selected>1</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="custPattern">读写模式</label>
+              <select id="custPattern">
+                <option value="seq" selected>顺序读写</option>
+                <option value="rand">随机读写</option>
+                <option value="randrw70">混合随机 7:3</option>
+              </select>
+            </div>
+          </div>
+          <label class="chk-label"><input type="checkbox" id="custVerify" checked /> 启用 CRC32C 落盘完整性校验</label>
+        </div>
+
+        <label class="chk-label" style="margin:6px 0 10px;">
+          <input type="checkbox" id="forceNativeChk" /> 使用内置 O_DIRECT 引擎（跳过 fio）
+        </label>
+
+        <div class="run-actions">
+          <button type="button" class="btn btn-primary btn-lg" id="btnStart" onclick="startBench()">
+            ▶ 开始测试
+          </button>
+          <button type="button" class="btn btn-danger btn-lg" id="btnStop" onclick="stopBench()" disabled>
+            ■ 停止测试
+          </button>
+        </div>
+      </section>
+    </aside>
+
+    <div class="pane-resizer" id="paneResizer" title="左右拖动可调节左侧面板宽度"></div>
+
+    <!-- 右侧遥测、波形与多维结果区 -->
+    <main class="stage-pane">
+      <!-- 运行状态与总进度条 -->
+      <section class="progress-card">
+        <div class="progress-top">
+          <div class="progress-left">
+            <span class="pill pill-muted" id="runStatusPill">就绪</span>
+            <strong id="stageLabelText">等待开始测试</strong>
+          </div>
+          <div class="progress-right mono">
+            <span id="elapsedBadge">已耗时 0.0s</span>
+            <span class="sep">|</span>
+            <strong id="pctBadge">0.0%</strong>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill" style="width:0%"></div>
+        </div>
+        <div class="error-strip" id="errorStrip" style="display:none;"></div>
+      </section>
+
+      <!-- 四大 Hero KPI 实时仪表卡 -->
+      <section class="kpi-grid">
+        <div class="kpi-card kpi-write" id="kpiCardWrite">
+          <div class="kpi-label">顺序写入均速 (1M O_DIRECT)</div>
+          <div class="kpi-val mono" id="kpiSeqWrite">--</div>
+          <div class="kpi-sub mono" id="kpiSeqWriteSub">折算 MB/s · 磁盘 util%</div>
+        </div>
+        <div class="kpi-card kpi-read" id="kpiCardRead">
+          <div class="kpi-label">顺序读取均速 (1M O_DIRECT)</div>
+          <div class="kpi-val mono" id="kpiSeqRead">--</div>
+          <div class="kpi-sub mono" id="kpiSeqReadSub">折算 MB/s</div>
+        </div>
+        <div class="kpi-card kpi-rand" id="kpiCardRand">
+          <div class="kpi-label">随机 4K IOPS (写 / 读)</div>
+          <div class="kpi-val mono" id="kpiRndIops">--</div>
+          <div class="kpi-sub mono" id="kpiRndSub">读 P50 · 写 P99 延迟</div>
+        </div>
+        <div class="kpi-card kpi-verify" id="kpiCardVerify">
+          <div class="kpi-label">校验与结论</div>
+          <div class="kpi-val mono" id="kpiIntegrity">未运行</div>
+          <div class="kpi-sub mono" id="kpiIntegritySub">CRC32C 逐块校验 · 混合 7:3</div>
+        </div>
+      </section>
+
+      <!-- 底部多标签深度面板 -->
+      <section class="panel-card tabs-card">
+        <div class="subtabs">
+          <button type="button" class="subtab active" data-tab="tab-results" onclick="switchTab('tab-results')">测试结果</button>
+          <button type="button" class="subtab" data-tab="tab-diag" onclick="switchTab('tab-diag')">性能诊断</button>
+          <button type="button" class="subtab" data-tab="tab-logs" onclick="switchTab('tab-logs')">运行日志</button>
+          <button type="button" class="subtab" data-tab="tab-history" onclick="switchTab('tab-history')">历史报告</button>
+          <button type="button" class="subtab" data-tab="tab-guide" onclick="switchTab('tab-guide')">参数说明</button>
+        </div>
+
+        <!-- 1. 阶段结果明细 -->
+        <div class="tab-panel active" id="tab-results">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>轮次</th>
+                  <th>测试阶段</th>
+                  <th>规格 / 引擎</th>
+                  <th>MiB/s</th>
+                  <th>MB/s</th>
+                  <th>IOPS (混合读/写)</th>
+                  <th>磁盘 util%</th>
+                  <th>耗时 (s)</th>
+                  <th>P50 / 均延</th>
+                  <th>P99 延迟</th>
+                  <th>最大延迟</th>
+                  <th>稳态 CV%</th>
+                  <th>校验</th>
+                </tr>
+              </thead>
+              <tbody id="resultsTableBody">
+                <tr><td colspan="13" class="muted" style="text-align:center;padding:18px;">尚未执行测试，请选择设备后点击开始测试。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 2. 五项验收诊断 -->
+        <div class="tab-panel" id="tab-diag">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>评估项</th>
+                  <th>实测关键指标</th>
+                  <th>工程验收参考口径</th>
+                  <th>诊断结论</th>
+                </tr>
+              </thead>
+              <tbody id="diagTableBody">
+                <tr><td colspan="4" class="muted" style="text-align:center;padding:18px;">运行「NVMe / eMMC 五项综合评估」后自动生成工程体检结论。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 3. 实时执行日志 -->
+        <div class="tab-panel" id="tab-logs">
+          <pre class="log-pre" id="liveLogPre">等待测试输出...</pre>
+        </div>
+
+        <!-- 4. 历史测试报告 -->
+        <div class="tab-panel" id="tab-history">
+          <div class="toolbar-inline" style="margin-bottom:8px;">
+            <button type="button" class="btn btn-sm" onclick="loadHistoryReports()">刷新历史列表</button>
+            <span class="muted">点击任意记录可加载至当前视图查看详细数据，或直接下载独立 HTML/JSON 报告。</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>测试时间</th>
+                  <th>状态</th>
+                  <th>设备</th>
+                  <th>测试方案</th>
+                  <th>大小 / 轮数</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 5. 权威参数与测试指南 -->
+        <div class="tab-panel" id="tab-guide">
+          <div id="guideContainer" class="guide-content"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 安全格式化二次确认弹窗（严格禁止系统盘） -->
+  <div class="modal-mask" id="formatModal" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-hdr">
+        <strong>⚠ 非系统数据盘安全格式化</strong>
+        <button type="button" class="btn btn-sm" onclick="closeFormatModal()">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p class="warn-note">格式化将清空目标设备上的全部数据！请先确认该分区已卸载，且不是系统盘。</p>
+        <div class="form-row">
+          <label>目标设备</label>
+          <input type="text" id="fmtTargetDev" readonly class="mono" />
+        </div>
+        <div class="form-row">
+          <label for="fmtFsSelect">目标文件系统</label>
+          <select id="fmtFsSelect">
+            <option value="ext4" selected>ext4（Linux 原生推荐，无 4GiB 单文件限制）</option>
+            <option value="exfat">exFAT（Windows / Linux 跨平台兼容）</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="fmtConfirmInput">请手动输入上方完整设备路径以确认格式化</label>
+          <input type="text" id="fmtConfirmInput" class="mono" placeholder="例如 /dev/sda1" />
+        </div>
+      </div>
+      <div class="modal-ftr">
+        <button type="button" class="btn" onclick="closeFormatModal()">取消</button>
+        <button type="button" class="btn btn-danger" onclick="confirmFormat()">确认格式化</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-resize-guide" id="colResizeGuide"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

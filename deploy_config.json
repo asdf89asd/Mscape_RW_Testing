@@ -1,0 +1,23 @@
+{
+  "display_name": "读写测试上位机",
+  "package_name": "thor-disk-bench",
+  "exe_name": "Jetson读写测试_Win部署端",
+  "deb_build_script": "thor-disk-bench/build_deb.py",
+  "deb_dist_dir": "thor-disk-bench/dist",
+  "exe_dist_dir": "thor-disk-bench/dist",
+  "deb_glob": "*.deb",
+  "remote_install_dir": "/opt/thor-disk-bench",
+  "service_name": "thor-disk-bench.service",
+  "web_port": 8692,
+  "sync_paths": [
+    "thor-disk-bench/server.py",
+    "thor-disk-bench/desktop_app.py",
+    "thor-disk-bench/web",
+    "thor-disk-bench/app.py",
+    "thor-disk-bench/storage_engine.py",
+    "thor-disk-bench/bench_profiles.py",
+    "thor-disk-bench/bench_guide.py",
+    "thor-disk-bench/reporting.py",
+    "thor-disk-bench/emmc_nvme_5stage_bench.py"
+  ]
+}
